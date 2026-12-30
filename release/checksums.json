@@ -1,0 +1,25 @@
+{
+  "layers": [
+    {
+      "kind": "code",
+      "file": "measurements-0.1.0.marrow",
+      "blake3": "29c9fc2ad055cded4f8d30d65c713ead8185ce5855422fbcd1ed9c0d71e4fb29",
+      "size": 16828,
+      "entries": 14,
+      "sha256": "cde85d8079f199e1008b0f84afab8b8f31d3c647acb5ef6e302d5496588f1e43"
+    },
+    {
+      "kind": "assets",
+      "file": "measurements-assets-b790aa56.zip",
+      "blake3": "b790aa56a483318c5fdfbb15098fb48c6e4aa288aea0fffc7fdfb043220cc9cb",
+      "size": 3354,
+      "entries": 7,
+      "sha256": "b777c165424f2126592a51ab419e8518ac8f550fcee6662adafbb828d2642592"
+    }
+  ],
+  "gameplay_sha256": {
+    "tape": "2dcf7acd4896b7dc31dc1097746594dc7ff31115b4f2b142e4d64581bb6ec5f4",
+    "frame": "b38540ad5c9f5d4079cb2bb11809aed00b05fb62451833b15881e69bb01618f1",
+    "frame-clear": "009febb6a934dd87c4eebd4bef88ef0bb6661f43af991f7d9f786e760833edd3"
+  }
+}

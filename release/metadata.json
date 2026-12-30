@@ -1,0 +1,48 @@
+{
+  "repository": "FloorIsGround/marrow-measurements",
+  "module": "mod",
+  "name": "Measurements",
+  "id": "measurements",
+  "version": "0.1.0",
+  "side": "both",
+  "install": "Install on both client and server",
+  "sdk": "^0.3.25",
+  "caps": [
+    "Render",
+    "WorldRead",
+    "WorldWrite",
+    "Net",
+    "Save"
+  ],
+  "license": "MIT",
+  "definitions": {
+    "item": 1
+  },
+  "upstream": "https://www.curseforge.com/minecraft/mc-mods/measurements/files/7819739",
+  "proof": "https://github.com/Mrbysco/Measurements/blob/72406856f7e26e83e38f220def86a7d3a69246b0/LICENSE",
+  "upstream_license": "MIT",
+  "source_commit": "dad162733c9ee88d0c643ab8a3b54c389c536382",
+  "shots": [
+    {
+      "id": "tape",
+      "title": "The tape outlines a five-block-wide timber frame, four blocks high and three deep."
+    },
+    {
+      "id": "frame",
+      "title": "The finished measurement stays in place when you walk around the frame.",
+      "before": "frame-clear"
+    },
+    {
+      "id": "frame-clear",
+      "title": "Putting the tape away clears the same view."
+    }
+  ],
+  "client_checks": 145,
+  "reference": "Measurements 4.0.0",
+  "authors": "Mrbysco",
+  "summary": "Mark two blocks with a tape measure to see a labelled box around your build.",
+  "use": "Right-click the two corners. Each number includes the blocks at both ends. Sneak and right-click to undo the last box.",
+  "limit": "Only you see your measurements. Putting the tape away clears them.",
+  "credit": "The MIT-licensed tape texture, model, language files and recipe are credited in the source inventory. The overlay is drawn by the Marrow port.",
+  "check": "Two tape clicks measured a timber frame. The labels persisted after moving and cleared after switching slots."
+}

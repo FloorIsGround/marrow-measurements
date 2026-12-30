@@ -2,6 +2,26 @@
 
 An unofficial Blood port of [Measurements by Mrbysco](https://www.curseforge.com/minecraft/mc-mods/measurements) for Minecraft 26.4.1. Use a tape measure to outline a build and read its width, height and depth in blocks.
 
+<!-- release-gallery -->
+![The tape outlines a five-block-wide timber frame, four blocks high and three deep.](docs/media/tape.png)
+
+[Download 0.1.0](https://github.com/FloorIsGround/marrow-measurements/releases/tag/v0.1.0) · Install on both client and server · [Release checks](release/README.md)
+
+<details>
+<summary>More gameplay screenshots</summary>
+
+![The finished measurement stays in place when you walk around the frame.](docs/media/frame.png)
+
+The finished measurement stays in place when you walk around the frame.
+
+![Putting the tape away clears the same view.](docs/media/frame-clear.png)
+
+Putting the tape away clears the same view.
+
+</details>
+
+<!-- /release-gallery -->
+
 ## Using the tape
 
 Craft one tape using this pattern. The center accepts an iron ingot from the common `c:ingots/iron` tag.

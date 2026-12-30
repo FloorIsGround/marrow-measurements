@@ -57,7 +57,7 @@ Client tests require the driver's success report, strict input and log checks, z
 
 ## Reference and limits
 
-The reference was an unmodified [Measurements 4.0.0 NeoForge file](https://www.curseforge.com/minecraft/mc-mods/measurements/files/7819739) in an isolated Minecraft 26.1.2 client running NeoForge 26.1.2.130. Its SHA-256 was `e72dadf160dce841d3c395138938eaee0ce09b9986bb7c1d5d3591c27752af11`. Only gameplay and generated configuration were observed. The repository contains no game binaries, captured player data or screenshots.
+The reference was an unmodified [Measurements 4.0.0 NeoForge file](https://www.curseforge.com/minecraft/mc-mods/measurements/files/7819739) in an isolated Minecraft 26.1.2 client running NeoForge 26.1.2.130. Its SHA-256 was `e72dadf160dce841d3c395138938eaee0ce09b9986bb7c1d5d3591c27752af11`. Only gameplay and generated configuration were observed. No reference screenshots, player data or game binaries are included. The public gallery shows the Marrow port.
 
 A visual review compared 14 pairs of captures covering boxes, occlusion, night, F1, item presentation and the five settings. A disposable test helper opened the port's native configuration form through the SDK. The helper is separate from the mod. The world comparisons used matched block layouts, camera poses, 1280 × 720 output, GUI scale 2 and a 70° field of view. A close downward view exposed a vertical label shift. After correcting the anchor, the three glyph bounds in that view matched the reference. The regression check rejects the earlier offset.
 
