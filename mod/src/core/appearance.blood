@@ -1,0 +1,98 @@
+namespace measurements
+
+// Each color name has two swatches. The line uses the dye shade and text
+// uses a brighter palette. The low byte is alpha in Marrow's RGBA order.
+priv const NAMES: [str; 18] = [
+    "WHITE", "ORANGE", "MAGENTA", "LIGHT_BLUE", "YELLOW", "LIME", "PINK", "GRAY",
+    "LIGHT_GRAY", "CYAN", "PURPLE", "BLUE", "BROWN", "GREEN", "RED", "BLACK",
+    "RANDOM", "XYZRGB",
+]
+priv const LINES: [u32; 16] = [
+    0xF9FFFEF2, 0xF9801DF2, 0xC74EBDF2, 0x3AB3DAF2,
+    0xFED83DF2, 0x80C71FF2, 0xF38BAAF2, 0x474F52F2,
+    0x9D9D97F2, 0x169C9CF2, 0x8932B8F2, 0x3C44AAF2,
+    0x835432F2, 0x5E7C16F2, 0xB02E26F2, 0x1D1D21F2,
+]
+priv const LABELS: [u32; 16] = [
+    0xFFFFFFFF, 0xFF681FFF, 0xFF00FFFF, 0x9AC0CDFF,
+    0xFFFF00FF, 0xBFFF00FF, 0xFF69B4FF, 0x808080FF,
+    0xD3D3D3FF, 0x00FFFFFF, 0xA020F0FF, 0x0000FFFF,
+    0x8B4513FF, 0x00FF00FF, 0xFF0000FF, 0x000000FF,
+]
+priv const BY_AXIS: [u32; 3] = [0xFF0000FF, 0x00FF00FF, 0x0000FFFF]
+priv const YELLOW: u64 = 4
+priv const RANDOM: u64 = 16
+priv const XYZRGB: u64 = 17
+
+@derive(Copy, Eq)
+priv struct Settings {
+    priv line: u64 = YELLOW
+    priv text: u64 = YELLOW
+    priv scale: f32 = 0.02
+    priv width: f32 = 2.0
+    priv far_width: f32 = 2.0
+}
+
+@derive(Copy, Eq)
+priv struct Ink {
+    priv line: u32 = 0xFED83DF2
+    priv text: u32 = 0xFFFF00FF
+}
+
+priv fn color_index(name: str) -> u64 {
+    for i in 0u64..NAMES.len() {
+        if NAMES[i] == name { return i }
+    }
+    YELLOW
+}
+
+// Choose random colors once per measurement, independently for line and text.
+@budget(max_heap_allocs: 0)
+priv fn choose_ink(cfg: Settings, sample: u64) -> Ink {
+    let line = if cfg.line < RANDOM { cfg.line } else if cfg.line == RANDOM { sample % 16 } else { YELLOW }
+    let text = if cfg.text == RANDOM { (sample / 16) % 16 } else if cfg.text <= XYZRGB { cfg.text } else { YELLOW }
+    Ink { line: LINES[line], text: if text == XYZRGB { 0u32 } else { LABELS[text] } }
+}
+
+// The three edges leaving the low corner retain the channel of their
+// axis at full intensity and dim the other two channels.
+@budget(max_heap_allocs: 0)
+priv fn edge_color(rgba: u32, axis: u64) -> u32 {
+    // A 0x77 tint on the two accent channels matches the observed swatches.
+    let keep = BY_AXIS[axis]
+    let dim = 0u32
+    for shift in [24u32, 16u32, 8u32] {
+        let channel = (rgba >> shift) & 255u32
+        dim = dim | ((channel * 7u32 / 15u32) << shift)
+    }
+    (rgba & keep) | (dim & (keep ^ 0xFFFFFFFFu32))
+}
+
+priv struct Placement {
+    priv low: [f64; 3] = [0.0f64; 3]
+    priv high: [f64; 3] = [0.0f64; 3]
+    priv nearest: [f64; 3] = [0.0f64; 3]
+    priv along: [f64; 3] = [0.0f64; 3]
+    priv width: f32 = 2.0
+}
+
+// The nearest edge lies slightly outside the wireframe. Let the number
+// follow the eye along that edge, stopping half a block from either end.
+// Keep doubles until the final camera-relative subtraction.
+@budget(max_heap_allocs: 0)
+priv fn place(axes: [Span; 3], eye: [f64; 3], cfg: Settings) -> Placement {
+    let pos = Placement { width: cfg.width }
+    let distance2 = 0.0f64
+    for i in 0u64..3u64 {
+        let lo = axes[i].lo.to_f64()
+        let hi = axes[i].hi.to_f64() + 1.0
+        let delta = eye[i] - (lo + hi) * 0.5
+        distance2 += delta * delta
+        pos.low[i] = lo - 0.001
+        pos.high[i] = hi + 0.001
+        pos.nearest[i] = if delta > 0.0 { hi + 0.08 } else { lo - 0.08 }
+        pos.along[i] = std.num.clamp(eye[i], lo + 0.42, hi - 0.42)
+    }
+    if distance2 >= 48.0 * 48.0 { pos.width = cfg.far_width }
+    pos
+}

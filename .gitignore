@@ -1,0 +1,15 @@
+/build/
+**/.blood/
+**/.blood-cache/
+**/marrow.lock
+**/package.lock
+*.bmod
+*.clot
+*.so
+*.dll
+*.dylib
+*.jar
+*.log
+
+__pycache__/
+*.pyc

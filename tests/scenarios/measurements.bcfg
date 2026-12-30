@@ -1,0 +1,5 @@
+lineColor = CYAN
+textColor = XYZRGB
+textSize = 0.04
+lineWidth = 4.0
+lineWidthMax = 10

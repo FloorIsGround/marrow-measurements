@@ -1,0 +1,112 @@
+namespace measurements
+
+// A mark belongs to the local player, independent of which hand or tape stack is used.
+// Three labels per box must fit Marrow's 4096 world text commands per frame.
+priv const HISTORY_LIMIT: u64 = 4096 / 3
+priv const BORDER: i32 = 30_000_000
+
+@derive(Copy, Eq)
+priv struct Click {
+    priv dim: i32
+    priv block: [i32; 3]
+    priv undo: bool
+}
+
+@budget(max_heap_allocs: 0)
+priv fn valid_block(p: [i32; 3]) -> bool {
+    p[0] >= -BORDER && p[0] < BORDER && p[2] >= -BORDER && p[2] < BORDER
+        && p[1] >= -2048 && p[1] < 2048
+}
+
+// Store the UTF-8 digits alongside each span so a finished box doesn't have to
+// rebuild strings as the player walks. Even the entire world fits in eight digits.
+@derive(Copy, Eq)
+priv struct Span {
+    priv lo: i32 = 0
+    priv hi: i32 = 0
+    priv digits: [u8; 8] = [0u8; 8]
+    priv len: u32 = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn span(a: i32, b: i32) -> Span {
+    let s = Span { lo: std.num.min(a, b), hi: std.num.max(a, b) }
+    let n = (s.hi - s.lo + 1).to_u32()
+    while n > 0 {
+        s.digits[7u32 - s.len] = '0' + (n % 10u32).to_u8()
+        n /= 10u32
+        s.len += 1
+    }
+    s
+}
+
+@derive(Eq)
+priv struct Measurement {
+    priv dim: i32 = 0
+    priv start: [i32; 3] = [0i32; 3]
+    priv end: [i32; 3] = [0i32; 3]
+    priv axes: [Span; 3] = [Span {}; 3]
+    priv ink: Ink = Ink {}
+    priv locked: bool = false
+}
+
+@budget(max_heap_allocs: 0)
+priv fn resize(mut m: Measurement, p: [i32; 3]) {
+    m.end = p
+    for axis in 0u64..3u64 {
+        m.axes[axis] = span(m.start[axis], p[axis])
+    }
+}
+
+priv struct Tape {
+    priv records: Vec<Measurement> = []
+    priv head: u64 = 0
+    priv count: u64 = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn latest(t: Tape) -> Option<u64> {
+    if t.count == 0 { return .None }
+    .Some((t.head + t.count - 1) % HISTORY_LIMIT)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn preview(mut t: Tape, dim: i32, target: [i32; 3]) -> bool {
+    let .Some(i) = latest(t) else { return false }
+    if t.records[i].dim != dim || t.records[i].locked || t.records[i].end == target || !valid_block(target) {
+        return false
+    }
+    resize(mut t.records[i], target)
+    true
+}
+
+// History follows the player across dimensions. A second click locks the
+// newest mark in its starting dimension, even after a portal crossing.
+priv fn mark(mut t: Tape, click: Click, ink: Ink) -> bool {
+    if !valid_block(click.block) { return false }
+    if click.undo {
+        if t.count == 0 { return false }
+        t.count -= 1
+        return true
+    }
+    if latest(t) is .Some(i) && !t.records[i].locked {
+        resize(mut t.records[i], click.block)
+        t.records[i].locked = true
+        return true
+    }
+    let slot = (t.head + t.count) % HISTORY_LIMIT
+    if t.count == HISTORY_LIMIT {
+        t.head = (t.head + 1) % HISTORY_LIMIT
+    } else {
+        t.count += 1
+    }
+    let next = Measurement { dim: click.dim, start: click.block, ink }
+    resize(mut next, click.block)
+    // Grow only on a new high-water mark. Undo and reuse need no allocation.
+    if slot == t.records.len() {
+        t.records.push(move next)
+    } else {
+        t.records[slot] = move next
+    }
+    true
+}

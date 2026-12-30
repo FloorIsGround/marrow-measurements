@@ -1,0 +1,32 @@
+{
+  "name": "RuleEast",
+  "expect_shots": ["before.png", "west_only.png", "both.png", "after_rejoin.png"],
+  "forbid_logs": ["TRAP_", "SVC_ERR_", "QUARANTINE", "CMD_EXEC_FAIL", "BAD_REJOIN"],
+  "steps": [
+    {"type": "barrier", "name": "joined"},
+    {"type": "barrier", "name": "positions"},
+    {"type": "wait", "ms": 1100},
+    {"type": "server_cmd", "text": "execute if items entity RuleEast weapon.mainhand measurements:tape_measure[count=64] run say RuleEast_equipped", "wait_ms": 250, "expect_log": "RuleEast_equipped", "timeout_ms": 10000},
+    {"type": "look", "at": [1.5, 64.5, 0.5]},
+    {"type": "wait", "ms": 500},
+    {"type": "screenshot", "file": "before.png"},
+    {"type": "barrier", "name": "equipped"},
+    {"type": "barrier", "name": "west_marked"},
+    {"type": "wait", "ms": 480},
+    {"type": "screenshot", "file": "west_only.png"},
+    {"type": "barrier", "name": "first_check"},
+    {"type": "click", "button": "right", "action": "tap", "hold_ticks": 2, "x": 480, "y": 270},
+    {"type": "wait", "ms": 630},
+    {"type": "click", "button": "right", "action": "tap", "hold_ticks": 2, "x": 480, "y": 270},
+    {"type": "wait", "ms": 630},
+    {"type": "barrier", "name": "east_marked"},
+    {"type": "wait", "ms": 540},
+    {"type": "screenshot", "file": "both.png"},
+    {"type": "server_cmd", "text": "execute if entity @a[name=RuleEast,gamemode=survival] if block 1 64 0 minecraft:stone if items entity RuleEast weapon.mainhand measurements:tape_measure[count=64] run say RuleEast_intact", "wait_ms": 250, "expect_log": "RuleEast_intact", "timeout_ms": 10000},
+    {"type": "barrier", "name": "before_rejoin"},
+    {"type": "barrier", "name": "rejoined"},
+    {"type": "wait", "ms": 700},
+    {"type": "screenshot", "file": "after_rejoin.png"},
+    {"type": "barrier", "name": "done"}
+  ]
+}

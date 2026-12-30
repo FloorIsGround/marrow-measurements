@@ -1,0 +1,48 @@
+namespace measurements
+
+priv fn palette(key: str, by_axis: bool) -> content.CfgField {
+    let colors = Vec.with_capacity<str>(18u64)
+    colors.push(NAMES[RANDOM].clone())
+    if by_axis { colors.push(NAMES[XYZRGB].clone()) }
+    for name in NAMES[0u64..16u64] { colors.push(name.clone()) }
+    content.CfgField.choice(key, colors.view_of(), "YELLOW")
+}
+
+/// The built-in config screen and the .bcfg reader share these bounds.
+pub fn config_schema() -> content.CfgSchema {
+    let schema = content.CfgSchema.for_mod("measurements")
+    schema.add(palette("lineColor", false)
+        .with_label("text.autoconfig.measurements.option.client.lineColor"))
+    schema.add(palette("textColor", true)
+        .with_label("text.autoconfig.measurements.option.client.textColor"))
+    schema.add(content.CfgField.float("textSize", 0.01, 0.1, 0.02)
+        .with_label("text.autoconfig.measurements.option.client.textSize"))
+    schema.add(content.CfgField.float("lineWidth", 1.0, 16.0, 2.0)
+        .with_label("text.autoconfig.measurements.option.client.lineWidth"))
+    schema.add(content.CfgField.int("lineWidthMax", 1, 16, 2)
+        .with_label("text.autoconfig.measurements.option.client.lineWidthMax"))
+    schema
+}
+
+priv fn settings() -> Settings needs { marrow.Save } {
+    let schema = config_schema()
+    let values = marrow.cfg_load_ex(schema, false, false)
+    Settings {
+        line: color_index(values.get_str(schema, "lineColor") ?? "YELLOW")
+        text: color_index(values.get_str(schema, "textColor") ?? "YELLOW")
+        scale: (values.get_float(schema, "textSize") ?? 0.02).to_f32()
+        width: (values.get_float(schema, "lineWidth") ?? 2.0).to_f32()
+        far_width: (values.get_int(schema, "lineWidthMax") ?? 2i64).to_f32()
+    }
+}
+
+pub fn on_config_reload() needs { marrow.Core, marrow.Save } {
+    match marrow.state_try_claim_client<Client>() {
+        .Ready { lease } => {
+            let state = move lease
+            state.value.cfg = settings()
+            marrow.state_release<Client>(move state)
+        }
+        .Missing | .Busy => {}
+    }
+}

@@ -1,0 +1,22 @@
+Mod {
+    id: "measurements"
+    name: "Measurements (Unofficial Marrow Port)"
+    version: "0.1.0"
+    description: "Craft a tape measure and mark blocks to see the width, height and depth of a build."
+    authors: ["Measurements for Marrow contributors"]
+    contributors: [
+        Credit { name: "Mrbysco", role: "Original mod and assets", homepage: "https://www.curseforge.com/minecraft/mc-mods/measurements" },
+    ]
+    license: "MIT"
+    repo: "https://github.com/FloorIsGround/marrow-measurements"
+    side: .Both
+    sdk: "^0.3.25"
+    mc: ["26.4.1"]
+    namespaces: ["measurements"]
+    include_c_tags: true
+    has_config_screen: true
+    client_config: ["lineColor", "textColor", "textSize", "lineWidth", "lineWidthMax"]
+    caps: [.WorldRead, .WorldWrite, .Render, .Net, .Save]
+    hooks: [.Init, .ItemAction, .NetS2c, .ConfigReload, .WorldRenderInstanced, .Shutdown]
+    deps: []
+}

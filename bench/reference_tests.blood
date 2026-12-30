@@ -1,0 +1,9 @@
+namespace measurements
+
+test "cached labels agree with the reference for every benchmark selection" {
+    let tape = sample_history()
+    assert tape.records.len() == 64
+    for m in tape.records {
+        assert m.locked && cached(m) == rebuild(m)
+    }
+}

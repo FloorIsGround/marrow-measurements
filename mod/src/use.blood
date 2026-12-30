@@ -1,0 +1,96 @@
+namespace measurements
+
+// One small, player-directed server acknowledgement per block click. No client
+// request, world mutation, server-side queue, player list or saved item data.
+priv const SIZE: u64 = 17
+priv const SNEAKING: u32 = 1
+
+@budget(max_heap_allocs: 0)
+priv fn encode(click: Click) -> [u8; 17] {
+    let data = [0u8; 17]
+    wire.put_i32_le(mut data, 0u64, click.dim)
+    for axis in 0u64..3u64 {
+        wire.put_i32_le(mut data, 4u64 + axis * 4u64, click.block[axis])
+    }
+    data[16] = if click.undo { 1u8 } else { 0u8 }
+    data
+}
+
+@budget(max_heap_allocs: 0)
+priv fn decode(data: [u8]) -> Option<Click> {
+    if data.len() != SIZE || data[16] > 1 { return .None }
+    let block = [wire.get_i32_le(data, 4), wire.get_i32_le(data, 8), wire.get_i32_le(data, 12)]
+    if !valid_block(block) { return .None }
+    .Some(Click { dim: wire.get_i32_le(data, 0), block, undo: data[16] == 1 })
+}
+
+pub fn on_item_action() -> bool needs { marrow.Core, marrow.Net } {
+    let ev = marrow.Core.event_context()
+    if ev.item_hash != std.hash.xxh64(TAPE, 0u64) || !marrow.event_is_plain_item_use(ev)
+        || ev.player_id == 0 || ev.face > 5 || ev.hand > 1 {
+        return false
+    }
+    let click = Click { dim: ev.dim, block: [ev.x, ev.y, ev.z], undo: (ev.flags & SNEAKING) != 0 }
+    if !valid_block(click.block) { return false }
+    let packet = encode(click)
+    marrow.Net.send_player(ev.player_id, marrow.channel_hash(CHANNEL), packet)
+}
+
+priv struct Client {
+    priv epoch: u64
+    priv cfg: Settings
+    priv tape: Tape
+}
+
+// Client mirrors expose the local inventory under player 0. The offhand is slot 40.
+priv fn holding_tape() -> bool needs { marrow.WorldRead } {
+    let slot = marrow.WorldRead.player_selected_slot(0u64)
+    (slot < 9 && marrow.stack_is(marrow.WorldRead.player_slot_get(0u32, slot.to_u16()), TAPE))
+        || marrow.stack_is(marrow.WorldRead.player_slot_get(0u32, 40u16), TAPE)
+}
+
+priv fn accept(click: Click) -> bool needs { marrow.Core, marrow.WorldRead, marrow.Save } {
+    let world = marrow.WorldRead.world_identity()
+    if click.dim != world.dim || !holding_tape() { return false }
+    let fresh = marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_CLIENT) == 0
+    if fresh && click.undo { return false }
+    let cfg = if fresh { settings() } else { Settings {} }
+    let .Some(lease) = marrow.state_claim_client<Client>() {
+        Client { epoch: world.world_epoch, cfg, tape: Tape {} }
+    } else { return false }
+    let state = move lease
+    if state.value.epoch != world.world_epoch {
+        state.value.epoch = world.world_epoch
+        state.value.tape.count = 0
+        state.value.cfg = settings()
+    }
+    let active = state.value.cfg
+    let stamp = if active.line == RANDOM || active.text == RANDOM { marrow.Core.wall_time_ns() } else { 0u64 }
+    // Include higher bits on systems with a coarser clock resolution.
+    let ink = choose_ink(active, stamp ^ (stamp >> 11u32) ^ (stamp >> 19u32))
+    let changed = mark(mut state.value.tape, click, ink)
+    let empty = state.value.tape.count == 0
+    marrow.state_release<Client>(move state)
+    if empty { marrow.state_drop_client<Client>() }
+    changed
+}
+
+pub fn on_net_s2c() -> bool needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.Save } {
+    let data = [0u8; 17]
+    let handled = false
+    for _ in 0u32..32u32 {
+        let .Some((_, size)) = marrow.Net.recv(marrow.channel_hash(CHANNEL), mut data) else { break }
+        if size.to_u64() == SIZE && decode(data) is .Some(click) {
+            if accept(click) { handled = true }
+        }
+    }
+    handled
+}
+
+pub fn on_init() needs { marrow.Core } {
+    marrow.Core.log(.Info, "Measurements ready")
+}
+
+pub fn on_shutdown() needs { marrow.Core } {
+    marrow.state_drop_client<Client>()
+}

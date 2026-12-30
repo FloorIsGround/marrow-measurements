@@ -1,0 +1,119 @@
+namespace measurements
+
+priv const LABEL_FLAGS: u16 = marrow.WORLD_TEXT_FLAG_FULLBRIGHT | marrow.WORLD_TEXT_ALIGN_CENTER
+    | marrow.WORLD_TEXT_FLAG_BILLBOARD
+    | marrow.WORLD_TEXT_FLAG_SEE_THROUGH
+
+// Submit eight boxes at a time to bound stack use independent of the history.
+priv struct DrawList {
+    priv edges: [marrow.BeamSegment; 96] = [marrow.BeamSegment {
+        rel_start: [0.0f32; 3], rel_end: [0.0f32; 3], width: 2.0, glow_or_dash: 0.0,
+        rgba_start: 0, rgba_end: 0, uv_flags: [marrow.BEAM_PIXEL_WIDTH, 0u16, 0u16, 0u16],
+    }; 96]
+    priv labels: [marrow.WorldTextCmd; 24] = [marrow.WorldTextCmd {
+        pos: [0.0f64; 3], quat: [0.0f32, 0.0f32, 0.0f32, 1.0f32],
+        scale: 0.02, rgba: 0, bg_rgba: 0, text_off: 0, text_len: 0,
+        block_light: 15, sky_light: 15, pad: 0,
+        flags: LABEL_FLAGS,
+    }; 24]
+    priv bytes: [u8; 192] = [0u8; 192]
+    priv used: u64 = 0
+    priv n: u64 = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn append_box(mut list: DrawList, box: Measurement, eye: [f64; 3], cfg: Settings) {
+    let pos = place(box.axes, eye, cfg)
+    let low = [0.0f32; 3]
+    let high = [0.0f32; 3]
+    for i in 0u64..3u64 {
+        low[i] = (pos.low[i] - eye[i]).to_f32()
+        high[i] = (pos.high[i] - eye[i]).to_f32()
+    }
+    for axis in 0u64..3u64 {
+        let j = (axis + 1) % 3
+        let k = (axis + 2) % 3
+        let number = list.n * 3 + axis
+        for corner in 0u64..4u64 {
+            let start = low
+            if (corner & 1) != 0 { start[j] = high[j] }
+            if (corner & 2) != 0 { start[k] = high[k] }
+            let end = start
+            end[axis] = high[axis]
+            let rgba = if corner == 0 { edge_color(box.ink.line, axis) } else { box.ink.line }
+            let packed = marrow.pack_rgba_le(rgba)
+            let index = number * 4 + corner
+            list.edges[index].rel_start = start
+            list.edges[index].rel_end = end
+            list.edges[index].width = pos.width
+            list.edges[index].rgba_start = packed
+            list.edges[index].rgba_end = packed
+        }
+
+        let span = box.axes[axis]
+        list.labels[number].pos = pos.nearest
+        list.labels[number].pos[axis] = pos.along[axis]
+        // Start five font pixels above the edge in world space. Centering
+        // the billboard vertically instead shifts the digits at steep pitch.
+        list.labels[number].pos[1] += 5.0 * cfg.scale.to_f64()
+        list.labels[number].scale = cfg.scale
+        list.labels[number].rgba = if box.ink.text == 0 { BY_AXIS[axis] } else { box.ink.text }
+        list.labels[number].text_off = list.used.to_u32()
+        list.labels[number].text_len = span.len.to_u16()
+        for digit in (8u64 - span.len.to_u64())..8u64 {
+            list.bytes[list.used] = span.digits[digit]
+            list.used += 1
+        }
+    }
+    list.n += 1
+}
+
+priv fn flush(mut list: DrawList) needs { marrow.Gpu } {
+    if list.n == 0 { return }
+    marrow.Gpu.line_draw(list.edges[0u64..list.n * 12], false)
+    let _ = marrow.Gpu.world_text_draw(list.labels[0u64..list.n * 3], list.bytes[0u64..list.used])
+    list.n = 0
+    list.used = 0
+}
+
+priv fn render(mut state: Client, dim: i32) -> u32 needs { marrow.Gpu, marrow.WorldRead } {
+    let pose = marrow.Gpu.camera_pose()
+    if dim != pose.dim { return 0u32 }
+    if latest(state.tape) is .Some(i) && state.tape.records[i].dim == dim && !state.tape.records[i].locked {
+        if marrow.WorldRead.player_vitals(0u32) is .Some(hit) && hit.target_kind == marrow.TARGET_BLOCK {
+            let _ = preview(mut state.tape, dim, [hit.target_bx, hit.target_by, hit.target_bz])
+        }
+    }
+    let eye = [pose.x, pose.y, pose.z]
+    let list = DrawList {}
+    let drawn = 0u32
+    for ordinal in 0u64..state.tape.count {
+        let idx = (state.tape.head + ordinal) % HISTORY_LIMIT
+        if state.tape.records[idx].dim != dim { continue }
+        append_box(mut list, state.tape.records[idx], eye, state.cfg)
+        if list.n == 8 { flush(mut list) }
+        drawn += 1
+    }
+    flush(mut list)
+    drawn
+}
+
+pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.WorldRead, marrow.Gpu } {
+    if marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_CLIENT) == 0 { return 0u32 }
+    let world = marrow.WorldRead.world_identity()
+    if !holding_tape() {
+        marrow.state_drop_client<Client>()
+        return 0u32
+    }
+    match marrow.state_try_claim_client<Client>() {
+        .Ready { lease } => {
+            let state = move lease
+            let expired = state.value.epoch != world.world_epoch
+            let drawn = if expired { 0u32 } else { render(mut state.value, world.dim) }
+            marrow.state_release<Client>(move state)
+            if expired { marrow.state_drop_client<Client>() }
+            drawn
+        }
+        .Busy | .Missing => 0u32
+    }
+}

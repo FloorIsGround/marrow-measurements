@@ -1,0 +1,137 @@
+namespace measurements
+
+priv fn use_at(x: i32, y: i32, z: i32) -> Click {
+    Click { dim: 0, block: [x, y, z], undo: false }
+}
+
+priv fn label(s: Span) -> str {
+    std.text.from_utf8_slice(s.digits[(8u64 - s.len.to_u64())..8u64]) ?? "?"
+}
+
+test "each endpoint contributes a whole block, independent of direction" {
+    assert label(span(-3, -3)) == "1"
+    assert label(span(-2, 2)) == "5"
+    assert label(span(8, -1)) == "10"
+    assert label(span(-125, -224)) == "100"
+    assert label(span(-BORDER, BORDER - 1)) == "60000000"
+    assert label(span(-2048, 2047)) == "4096"
+}
+
+test "decimal labels match a wide signed reference across the buildable world" (seed: u64, mut t: std.Tape) {
+    let a = t.pick(60_000_000u64).to_i32() - BORDER
+    let b = t.pick(60_000_000u64).to_i32() - BORDER
+    let dist = a.to_i64() - b.to_i64()
+    let expected = if dist < 0 { 1i64 - dist } else { 1i64 + dist }
+    let s = span(a, b)
+    assert s == span(b, a)
+    assert label(s) == std.text.show(expected)
+    assert s.lo <= a && s.lo <= b && s.hi >= a && s.hi >= b
+}
+
+test "a live preview follows block hits until the authoritative second click" {
+    let tape = Tape {}
+    let a = use_at(4, 66, 2)
+    let b = use_at(0, 64, 0)
+    assert !preview(mut tape, 0, b.block)
+    assert mark(mut tape, a, Ink {})
+    assert !preview(mut tape, 0, a.block)
+    assert !preview(mut tape, -1, b.block)
+    assert preview(mut tape, 0, [-5, 66, 2])
+    assert label(tape.records[0].axes[0]) == "10"
+    assert !preview(mut tape, 0, [BORDER, 66, 2])
+    assert label(tape.records[0].axes[0]) == "10"
+    assert mark(mut tape, b, Ink {})
+    assert tape.count == 1
+    let locked = tape.records[0].clone()
+    assert locked.locked && locked.start == a.block && locked.end == b.block
+    assert locked.axes == [span(0, 4), span(64, 66), span(0, 2)]
+    assert !preview(mut tape, 0, [-2, 50, 8])
+    assert tape.records[0] == locked
+}
+
+test "the same block twice locks a cube and undo pops only the latest box" {
+    let tape = Tape {}
+    let a = use_at(4, 66, 2)
+    let b = use_at(-7, -3, -6)
+    let undo = Click { dim: 0, block: [87, 14, 9], undo: true }
+    assert !mark(mut tape, undo, Ink {})
+    assert mark(mut tape, a, Ink {})
+    assert mark(mut tape, a, Ink {})
+    let first = tape.records[0].clone()
+    assert first.locked
+    for axis in first.axes { assert label(axis) == "1" }
+    assert mark(mut tape, b, Ink {})
+    assert tape.count == 2 && !tape.records[1].locked
+    assert mark(mut tape, undo, Ink {})
+    assert tape.count == 1 && tape.records[0] == first
+    assert mark(mut tape, b, Ink {})
+    assert mark(mut tape, b, Ink {})
+    assert tape.count == 2 && tape.records[1].locked
+    assert mark(mut tape, undo, Ink {})
+    assert tape.count == 1 && tape.records[0] == first
+    assert mark(mut tape, undo, Ink {})
+    assert tape.count == 0 && !mark(mut tape, undo, Ink {})
+}
+
+test "a portal keeps one undo order and the starting dimension" {
+    let tape = Tape {}
+    let other = Click { dim: -1, block: [2, 14, 2], undo: false }
+    assert mark(mut tape, use_at(8, 100, 4), Ink {})
+    assert mark(mut tape, other, Ink {})
+    assert tape.count == 1 && tape.records[0].locked
+    assert tape.records[0].dim == 0 && tape.records[0].end == other.block
+    assert mark(mut tape, other, Ink {})
+    assert tape.count == 2 && tape.records[1].dim == -1
+    let undo = Click { dim: 0, block: [0, 0, 0], undo: true }
+    assert mark(mut tape, undo, Ink {})
+    assert tape.count == 1 && tape.records[0].dim == 0
+}
+
+test "out of range clicks cannot consume an endpoint or undo history" {
+    let tape = Tape {}
+    let start = use_at(-BORDER, -2048, BORDER - 1)
+    assert mark(mut tape, start, Ink {})
+    for p in [[-30_000_001i32, 0, 0], [0, 2048, 0], [0, -2049, 0], [0, 0, BORDER]] {
+        assert !mark(mut tape, Click { dim: 0, block: p, undo: false }, Ink {})
+        assert !mark(mut tape, Click { dim: 0, block: p, undo: true }, Ink {})
+    }
+    assert tape.count == 1 && !tape.records[0].locked
+    assert tape.records[0].end == start.block
+}
+
+test "bounded history evicts the oldest box and can wrap and refill" {
+    let tape = Tape {}
+    for n in 0u64..(HISTORY_LIMIT + 3) {
+        let click = use_at(n.to_i32(), 80, -14)
+        assert mark(mut tape, click, Ink {})
+        assert mark(mut tape, click, Ink {})
+    }
+    assert tape.count == HISTORY_LIMIT && tape.head == 3
+    assert tape.records[tape.head].start[0] == 3
+    let undo = Click { dim: 0, block: [0, 64, 0], undo: true }
+    for _ in 0u64..HISTORY_LIMIT { assert mark(mut tape, undo, Ink {}) }
+    assert latest(tape) is .None
+    assert mark(mut tape, use_at(5, 80, -14), Ink {})
+    assert !tape.records[tape.head].locked
+}
+
+test "a sequence of valid clicks matches a count and preview reference" (seed: u64, mut t: std.Tape) {
+    let tape = Tape {}
+    let count = 0u64
+    let active = false
+    for n in 0u64..48u64 {
+        let undo = t.pick(4u64) == 0
+        let c = Click { dim: t.pick(3u64).to_i32() - 1, block: [n.to_i32(), 70, 1], undo }
+        let changed = !undo || count != 0
+        if undo {
+            if count != 0 { count -= 1 }
+            active = false
+        } else {
+            if !active { count += 1 }
+            active = !active
+        }
+        assert mark(mut tape, c, Ink {}) == changed
+        assert tape.count == count
+        if latest(tape) is .Some(i) { assert tape.records[i].locked != active }
+    }
+}

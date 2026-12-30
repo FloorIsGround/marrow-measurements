@@ -1,0 +1,49 @@
+namespace measurements
+
+test "each palette entry is stable and line colors differ from the bright glyphs" {
+    assert color_index("invalid") == YELLOW
+    assert choose_ink(Settings {}, 0u64) == Ink {}
+    assert choose_ink(Settings { line: XYZRGB, text: 255 }, 0u64) == Ink {}
+    for i in 0u64..16u64 {
+        assert color_index(NAMES[i]) == i
+        let ink = choose_ink(Settings { line: i, text: i }, 17u64)
+        assert ink.line == LINES[i] && ink.text == LABELS[i]
+        assert (ink.line & 255u32) == 242 && (ink.text & 255u32) == 255
+    }
+    let axis = choose_ink(Settings { line: 9, text: XYZRGB }, 0u64)
+    assert axis.line == 0x169C9CF2u32 && axis.text == 0
+    assert edge_color(0xFFFFFFFFu32, 0u64) == 0xFF7777FFu32
+    assert edge_color(0xFFFFFFFFu32, 1u64) == 0x77FF77FFu32
+    assert edge_color(0xFFFFFFFFu32, 2u64) == 0x7777FFFFu32
+}
+
+test "random line and label draws are independent and survive locking" {
+    let cfg = Settings { line: RANDOM, text: RANDOM }
+    let initial = choose_ink(cfg, 0xE9u64)
+    assert initial.line == LINES[9] && initial.text == LABELS[14]
+    let tape = Tape {}
+    assert mark(mut tape, use_at(12, 64, 12), initial)
+    assert preview(mut tape, 0, [1, 2, 3])
+    assert mark(mut tape, use_at(3, 42, 5), choose_ink(cfg, 0u64))
+    assert tape.records[0].ink == initial
+}
+
+test "labels slide along the near edges and stop inside their end blocks" {
+    let axes = [span(0, 4), span(64, 66), span(0, 2)]
+    let pose = place(axes, [2.5f64, 65.62, -5.5], Settings {})
+    assert pose.nearest == [-0.08f64, 67.08, -0.08]
+    assert pose.along == [2.5f64, 65.62, 0.42]
+    assert pose.low[0] < 0.0 && pose.high[0] > 5.0
+    let opposite = place(axes, [6.0f64, 60.0, 8.5], Settings {})
+    assert opposite.nearest == [5.08f64, 63.92, 3.08]
+    assert opposite.along == [4.58f64, 64.42, 2.58]
+    let single = place([span(1, 1); 3], [1.0f64, 2.0, 1.5], Settings {})
+    assert single.along == [1.42f64, 1.58, 1.5]
+}
+
+test "the far line width is independent of the normal width" {
+    let cfg = Settings { width: 4.5, far_width: 2.0 }
+    let axes = [span(0, 4), span(64, 66), span(0, 2)]
+    assert place(axes, [2.5f64, 65.5, -45.5], cfg).width == 4.5
+    assert place(axes, [2.5f64, 65.5, -46.5], cfg).width == 2.0
+}

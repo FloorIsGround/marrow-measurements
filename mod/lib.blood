@@ -1,0 +1,18 @@
+namespace measurements
+
+priv const TAPE: str = "measurements:tape_measure"
+priv const CHANNEL: str = "measurements:mark_v1"
+
+/// The flat generated model uses the original sprite and the vanilla item transforms.
+pub fn register_content(mut pack: content.ContentPackBuilder) {
+    pack.add_item("measurements", "tape_measure", content.ItemDef {
+        id_hash: 0, name_off: 0, name_len: 0,
+        max_stack: 64, durability: 0, rarity: content.RARITY_COMMON, category: content.ITEM_PLAIN,
+        attack_dmg: 0.0, attack_speed: 0.0, mining_speed: 1.0, harvest_tier: 0,
+        enchantability: 0, armor_slot: content.ARMOR_NONE, armor_pts: 0.0,
+        toughness: 0.0, knockback_res: 0.0, energy_cap: 0, nutrition: 0, saturation: 0.0,
+        flags: content.ITEM_CONSUME_USE_ON_CLIENT, block_id: 0, model_id: 0,
+        tab_id: content.CREATIVE_TAB_UNASSIGNED,
+    })
+    let _ = pack.add_item_tab_placement("measurements", "tape_measure", "minecraft", "tools_and_utilities", "")
+}

@@ -1,0 +1,54 @@
+namespace measurements
+
+// One step reads a complete set of three decimal labels. Vary the selected
+// box so that both cases walk the same data and have to consume every digit.
+priv fn sample_history() -> Tape {
+    let tape = Tape {}
+    for i in 0i32..64i32 {
+        let a = Click { dim: 0, block: [-110_000 * i, 70, -4 * i], undo: false }
+        let b = Click { dim: 0, block: [119_000 * i, 70 + i, i * 14], undo: false }
+        let _ = mark(mut tape, a, Ink {})
+        let _ = mark(mut tape, b, Ink {})
+    }
+    tape
+}
+
+priv fn read_digits(s: Span) -> u64 {
+    let n = 0u64
+    for i in (8u64 - s.len.to_u64())..8u64 { n = n * 31 + s.digits[i].to_u64() }
+    n
+}
+
+priv fn cached(m: Measurement) -> u64 {
+    let total = 0u64
+    for axis in 0u64..3u64 { total += read_digits(m.axes[axis]) }
+    total
+}
+
+priv fn rebuild(m: Measurement) -> u64 {
+    let total = 0u64
+    for axis in 0u64..3u64 { total += read_digits(span(m.start[axis], m.end[axis])) }
+    total
+}
+
+pub fn bench_cached_labels(mut b: std.perf.Bencher) -> u64 {
+    let tape = sample_history()
+    let sum = 0u64
+    let i = 0u64
+    while b.step() {
+        sum = sum.wrapping_add(cached(tape.records[i]))
+        i = (i + 1) % 64
+    }
+    sum
+}
+
+pub fn bench_rebuilt_labels(mut b: std.perf.Bencher) -> u64 {
+    let tape = sample_history()
+    let sum = 0u64
+    let i = 0u64
+    while b.step() {
+        sum = sum.wrapping_add(rebuild(tape.records[i]))
+        i = (i + 1) % 64
+    }
+    sum
+}

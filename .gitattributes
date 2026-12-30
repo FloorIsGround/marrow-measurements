@@ -1,0 +1,7 @@
+* text=auto eol=lf
+
+# Preserve the exact bytes recorded in SOURCE.tsv across platforms.
+mod/assets/** -text
+mod/data/** -text
+mod/LICENSE-UPSTREAM -text
+*.png binary

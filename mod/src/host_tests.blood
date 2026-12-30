@@ -1,0 +1,303 @@
+namespace measurements
+
+priv fn world(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, epoch: u64, dim: i32) {
+    let id = marrow.world_identity_empty()
+    id.world_epoch = epoch
+    id.world_id[0] = 1
+    id.source = marrow.WORLD_SOURCE_LOCAL
+    id.dim = dim
+    marrow.sim_set_world_identity(s, id)
+    let pose = marrow.camera_pose_empty()
+    pose.x = 2.5
+    pose.y = 65.62
+    pose.z = -5.5
+    pose.dim = dim
+    marrow.sim_set_camera_pose(s, pose)
+}
+
+priv fn equip(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u64) {
+    marrow.sim_set_active_state_domain(s, marrow.STATE_DOMAIN_CLIENT)
+    let _ = marrow.sim_add_player(s, 0u32, 0i32, marrow.Vec3d { x: 2.5, y: 64.0, z: -5.5 })
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        let item = marrow.stack_handle_empty()
+        item.key.bits = std.hash.xxh64(TAPE, 0u64)
+        item.amount = 1i64
+        st.players[0].inv[slot] = item
+    })
+    world(s, 1u64, 0)
+}
+
+priv fn queue(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, click: Click) {
+    let packet = encode(click)
+    marrow.sim_push_packet(s, marrow.channel_hash(CHANNEL), 0u32, packet)
+}
+
+test "the server sends one point only to the acting player" {
+    let s = marrow.sim_new()
+    marrow.sim_set_active_state_domain(s, marrow.STATE_DOMAIN_SERVER)
+    let ev = marrow.event_context_empty()
+    ev.item_hash = std.hash.xxh64(TAPE, 0u64)
+    ev.player_id = 47
+    ev.dim = -1
+    ev.x = -107
+    ev.y = 78
+    ev.z = -11
+    ev.face = 3
+    ev.hand = 1
+    ev.flags = 3
+    ev.hook_id = 35
+    provide { marrow.SimHost(s) } {
+        on_config_reload()
+        marrow.sim_set_event_context(s, ev)
+        assert on_item_action()
+        for flag in [marrow.EV_FLAG_ITEM_CRAFTED, marrow.EV_FLAG_ITEM_USE_TICK,
+                     marrow.EV_FLAG_ITEM_BROKEN, marrow.EV_FLAG_ENTITY_INTERACT,
+                     marrow.EV_FLAG_ITEM_STACK_ON_ME] {
+            ev.flags = flag
+            marrow.sim_set_event_context(s, ev)
+            assert !on_item_action()
+        }
+        ev.flags = 0
+        ev.face = 255
+        marrow.sim_set_event_context(s, ev)
+        assert !on_item_action()
+        ev.face = 1
+        ev.x = BORDER
+        marrow.sim_set_event_context(s, ev)
+        assert !on_item_action()
+        ev.x = 0
+        ev.player_id = 0
+        marrow.sim_set_event_context(s, ev)
+        assert !on_item_action()
+        ev.player_id = 4
+        ev.item_hash = std.hash.xxh64("minecraft:stick", 0u64)
+        marrow.sim_set_event_context(s, ev)
+        assert !on_item_action()
+        on_shutdown()
+    }
+    let ok = std.sync.Shared.with_mutex<marrow.SimState, bool>(s, |mut st: marrow.SimState| -> bool {
+        if st.sent.len() != 1 { return false }
+        let .Player { player_id } = st.sent[0].target else { return false }
+        let .Some(click) = decode(st.sent[0].payload.view_of()) else { return false }
+        player_id == 47 && st.sent[0].channel == marrow.channel_hash(CHANNEL)
+            && click == Click { dim: -1, block: [-107, 78, -11], undo: true }
+            && !st.event_cancelled
+    })
+    assert ok
+    marrow.sim_close(move s)
+}
+
+test "the receiver ignores bad packets and stale worlds before allocating history" {
+    let s = marrow.sim_new()
+    equip(s, 0u64)
+    let channel = marrow.channel_hash(CHANNEL)
+    let bad = [0u8; 17]
+    bad[16] = 2
+    marrow.sim_push_packet(s, channel, 0, bad)
+    marrow.sim_push_packet(s, channel, 0, [0u8; 16])
+    marrow.sim_push_packet(s, channel, 0, [0u8; 18])
+    queue(s, use_at(0, 4097, 0))
+    queue(s, Click { dim: 1, block: [0, 0, 0], undo: false })
+    queue(s, Click { dim: 0, block: [0, 0, 0], undo: true })
+    provide { marrow.SimHost(s) } {
+        assert !on_net_s2c()
+        assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_CLIENT) == 0
+        marrow.sim_set_player_selected_slot(s, 0, 1)
+        queue(s, use_at(0, 64, 0))
+        assert !on_net_s2c()
+        assert on_world_render_instanced() == 0
+        assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_CLIENT) == 0
+        on_shutdown()
+    }
+    marrow.sim_close(move s)
+}
+
+test "wire round trips include negative coordinates and all dimensions" (seed: u64, mut t: std.Tape) {
+    let x = t.pick(60_000_000u64).to_i32() - BORDER
+    let z = t.pick(60_000_000u64).to_i32() - BORDER
+    let y = t.pick(4096u64).to_i32() - 2048
+    let dim = t.pick(4001u64).to_i32() - 2000
+    let click = Click { dim, block: [x, y, z], undo: t.pick(2u64) != 0 }
+    let packet = encode(click)
+    assert decode(packet) == .Some(click)
+    assert decode(packet[0u64..t.pick(SIZE)]) is .None
+}
+
+test "a block preview emits 12 depth tested edges and three inclusive labels" {
+    let s = marrow.sim_new()
+    equip(s, 0u64)
+    queue(s, use_at(0, 64, 0))
+    let target = marrow.player_vitals_empty()
+    target.target_kind = marrow.TARGET_BLOCK
+    target.target_bx = 4
+    target.target_by = 66
+    target.target_bz = 2
+    marrow.sim_set_player_vitals(s, 0, .Some(target))
+    provide { marrow.SimHost(s) } {
+        assert on_net_s2c()
+        assert on_world_render_instanced() == 1
+        marrow.sim_set_player_vitals(s, 0, .None)
+        assert on_world_render_instanced() == 1
+        queue(s, use_at(4, 66, 2))
+        assert on_net_s2c()
+        target.target_bx = -29
+        marrow.sim_set_player_vitals(s, 0, .Some(target))
+        assert on_world_render_instanced() == 1
+        on_shutdown()
+        assert on_world_render_instanced() == 0
+    }
+    let ok = std.sync.Shared.with_mutex<marrow.SimState, bool>(s, |mut st: marrow.SimState| -> bool {
+        if st.beam_draws.len() != 3 || st.world_text_draws.len() != 9 { return false }
+        for batch in st.beam_draws {
+            if batch.additive || batch.segments.len() != 12 { return false }
+            for edge in batch.segments {
+                if edge.width != 2.0 || edge.uv_flags[0] != marrow.BEAM_PIXEL_WIDTH { return false }
+            }
+        }
+        for n in 0u64..9u64 {
+            let expected = if n % 3 == 0 { "5" } else { "3" }
+            if st.world_text_draws[n].text != expected { return false }
+            let cmd = st.world_text_draws[n].cmd
+            if cmd.rgba != 0xFFFF00FFu32 || cmd.bg_rgba != 0 || cmd.scale != 0.02f32 { return false }
+            if cmd.flags != LABEL_FLAGS || cmd.flags & marrow.WORLD_TEXT_FLAG_SHADOW != 0 { return false }
+        }
+        true
+    })
+    assert ok
+    marrow.sim_close(move s)
+}
+
+test "world epochs clear marks, dimensions only hide them, and putting the tape away clears permanently" {
+    let s = marrow.sim_new()
+    equip(s, 2u64)
+    marrow.sim_set_player_selected_slot(s, 0, 2)
+    provide { marrow.SimHost(s) } {
+        queue(s, use_at(1, 61, -8))
+        queue(s, use_at(9, 62, 22))
+        assert on_net_s2c()
+        assert on_world_render_instanced() == 1
+        world(s, 1, -1)
+        assert on_world_render_instanced() == 0
+        world(s, 1, 0)
+        assert on_world_render_instanced() == 1
+        world(s, 2, 0)
+        assert on_world_render_instanced() == 0
+        queue(s, use_at(0, 2, 2))
+        assert on_net_s2c()
+        assert on_world_render_instanced() == 1
+        marrow.sim_set_player_selected_slot(s, 0, 0)
+        assert on_world_render_instanced() == 0
+        marrow.sim_set_player_selected_slot(s, 0, 2)
+        assert on_world_render_instanced() == 0
+        on_shutdown()
+    }
+    marrow.sim_close(move s)
+}
+
+test "live settings resize existing boxes but assign colors only on the first click" {
+    let s = marrow.sim_new()
+    equip(s, 40u64)
+    provide { marrow.SimHost(s) } {
+        assert settings() == Settings {}
+        queue(s, use_at(0, 64, 0))
+        assert on_net_s2c()
+        marrow.Save.cfg_set("lineColor", "CYAN")
+        marrow.Save.cfg_set("textColor", "XYZRGB")
+        marrow.Save.cfg_set("textSize", "0.04")
+        marrow.Save.cfg_set("lineWidth", "4")
+        marrow.Save.cfg_set("lineWidthMax", "10")
+        on_config_reload()
+        queue(s, use_at(4, 66, 2))
+        queue(s, use_at(-3, 94, 27))
+        assert on_net_s2c()
+        assert on_world_render_instanced() == 2
+        let undo = Click { dim: 0, block: [2, 19, 1], undo: true }
+        queue(s, undo)
+        queue(s, undo)
+        assert on_net_s2c()
+        assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_CLIENT) == 0
+        on_shutdown()
+    }
+    let ok = std.sync.Shared.with_mutex<marrow.SimState, bool>(s, |mut st: marrow.SimState| -> bool {
+        if st.beam_draws.len() != 1 || st.world_text_draws.len() != 6 { return false }
+        if st.beam_draws[0].segments.len() != 24 { return false }
+        if st.beam_draws[0].segments[1].width != 4.0 { return false }
+        if st.beam_draws[0].segments[1].rgba_start != marrow.pack_rgba_le(LINES[YELLOW]) { return false }
+        if st.beam_draws[0].segments[13].rgba_start != marrow.pack_rgba_le(LINES[9]) { return false }
+        for axis in 0u64..3u64 {
+            if st.world_text_draws[axis].cmd.scale != 0.04f32 { return false }
+            if st.world_text_draws[axis].cmd.rgba != LABELS[YELLOW] { return false }
+            if st.world_text_draws[axis + 3].cmd.rgba != BY_AXIS[axis] { return false }
+        }
+        true
+    })
+    assert ok
+    marrow.sim_close(move s)
+}
+
+test "the native client form validates the five settings and clamps bounds" {
+    let s = marrow.sim_new()
+    equip(s, 0u64)
+    let form = config_schema()
+    assert form.fields.len() == 5
+    for field in form.fields { assert field.scope is .Client }
+    assert form.fields[0].choices.len() == 17 && form.fields[0].choices[0] == "RANDOM"
+    assert form.fields[1].choices.len() == 18 && form.fields[1].choices[1] == "XYZRGB"
+    provide { marrow.SimHost(s) } {
+        marrow.Save.cfg_set("lineColor", "XYZRGB")
+        marrow.Save.cfg_set("textColor", "unknown")
+        marrow.Save.cfg_set("textSize", "0.5")
+        marrow.Save.cfg_set("lineWidth", "-1")
+        marrow.Save.cfg_set("lineWidthMax", "24")
+        let cfg = settings()
+        assert cfg.line == YELLOW && cfg.text == YELLOW
+        assert cfg.scale == 0.1f32 && cfg.width == 1.0 && cfg.far_width == 16.0
+        on_shutdown()
+    }
+    marrow.sim_close(move s)
+}
+
+test "the full history fits in a frame and the last batch has no stale labels" {
+    assert HISTORY_LIMIT * 3 <= marrow.WORLD_TEXT_MAX_PER_FRAME.to_u64()
+    let s = marrow.sim_new()
+    equip(s, 0u64)
+    provide { marrow.SimHost(s) } {
+        for i in 0i32..9i32 {
+            queue(s, use_at(-1, 0, 5))
+            queue(s, use_at(i, 2, 5))
+        }
+        assert on_net_s2c()
+        assert on_world_render_instanced() == 9
+        on_shutdown()
+    }
+    let counts = std.sync.Shared.with_mutex<marrow.SimState, bool>(s, |mut st: marrow.SimState| -> bool {
+        st.world_text_draws.len() == 27 && st.world_text_draws[24].text == "10"
+            && st.world_text_draws[25].text == "3" && st.world_text_draws[26].text == "1"
+            && st.beam_draws.len() == 2 && st.beam_draws[0].segments.len() == 96
+            && st.beam_draws[1].segments.len() == 12
+    })
+    assert counts
+    marrow.sim_close(move s)
+}
+
+test "camera relative subtraction keeps one block edges distinct at the world border" {
+    let box = Measurement { start: [29_999_999, 45, -30_000_000] }
+    resize(mut box, [29_999_999, 45, -30_000_000])
+    let draws = DrawList {}
+    append_box(mut draws, box, [29_999_999.5f64, 45.5, -29_999_999.5], Settings {})
+    assert draws.n == 1 && draws.used == 3
+    assert draws.labels[0].flags & marrow.WORLD_TEXT_FLAG_VCENTER == 0
+    assert draws.labels[0].pos[1] > 45.019 && draws.labels[0].pos[1] < 45.021
+    for i in 0u64..12u64 {
+        let edge = draws.edges[i]
+        let axis = i / 4
+        assert edge.rel_start[axis] < -0.5 && edge.rel_start[axis] > -0.51
+        assert edge.rel_end[axis] > 0.5 && edge.rel_end[axis] < 0.51
+        for other in 0u64..3u64 {
+            if other != axis { assert edge.rel_start[other] == edge.rel_end[other] }
+        }
+        for j in 0u64..i {
+            assert edge.rel_start != draws.edges[j].rel_start || edge.rel_end != draws.edges[j].rel_end
+        }
+    }
+}
